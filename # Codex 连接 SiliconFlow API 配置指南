@@ -1,0 +1,199 @@
+# Codex 连接 SiliconFlow API 配置指南
+
+> 适用于中国大陆用户，通过 SiliconFlow 聚合 API 使用 DeepSeek / Qwen / Kimi / GLM 等国产模型
+
+## 背景
+
+OpenAI Codex 桌面应用默认只支持 OpenAI 官方 API。本方案通过 `codex-relay` 代理，让 Codex 能使用 SiliconFlow 提供的国产模型。
+
+**最终效果**：
+- Codex 桌面应用 → localhost:4444 (relay) → api.siliconflow.cn
+- 可用模型：DeepSeek-V4-Pro、Qwen3.6、Kimi-K2.6、GLM-5.1 等 90+ 模型
+
+## 环境要求
+
+- Windows 10/11
+- Python 3.10+
+- Codex 桌面应用 v0.130+
+- SiliconFlow API Key（注册：https://siliconflow.cn）
+
+## 安装步骤
+
+### 1. 安装 codex-relay
+
+```powershell
+pip install codex-relay
+```
+
+### 2. 创建 relay 启动脚本
+
+创建文件 `~/.codex/relay-start.ps1`：
+
+```powershell
+# Codex Relay 启动脚本
+# SiliconFlow 聚合后端
+
+$SILICONFLOW_KEY = "你的SiliconFlow API Key"
+$RELAY_BIN = "codex-relay"  # 或完整路径
+
+Write-Host "启动 Codex Relay → SiliconFlow" -ForegroundColor Cyan
+
+Start-Process -WindowStyle Minimized -FilePath $RELAY_BIN -ArgumentList `
+  "--port", "4444", `
+  "--upstream", "https://api.siliconflow.cn/v1", `
+  "--api-key", $SILICONFLOW_KEY
+
+Start-Sleep -Seconds 3
+$test = try { Invoke-RestMethod -Uri "http://localhost:4444/v1/models" -TimeoutSec 5 } catch { $null }
+if ($test) {
+    Write-Host "✅ Relay 运行中，可用模型: $($test.data.Count)" -ForegroundColor Green
+} else {
+    Write-Host "⚠️ Relay 启动中，请稍候..." -ForegroundColor Yellow
+}
+```
+
+### 3. 配置 Codex config.toml
+
+编辑 `~/.codex/config.toml`，添加 SiliconFlow provider：
+
+```toml
+model = "deepseek-ai/DeepSeek-V4-Pro"
+model_provider = "siliconflow"
+
+[model_providers.siliconflow]
+name = "SiliconFlow"
+base_url = "http://127.0.0.1:4444/v1"
+wire_api = "responses"
+env_key = "SILICONFLOW_RELAY_KEY"
+```
+
+### 4. 设置环境变量
+
+```powershell
+# SILICONFLOW_RELAY_KEY（relay 本地运行不需要真实 key，设 dummy 即可）
+[System.Environment]::SetEnvironmentVariable("SILICONFLOW_RELAY_KEY", "dummy", "User")
+
+# NO_PROXY（关键！让 Codex 绕过 VPN/代理直连本地 relay）
+[System.Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1", "User")
+```
+
+### 5. 设置开机自启动（可选）
+
+```powershell
+$relayScript = "$env:USERPROFILE\.codex\relay-start.ps1"
+$taskName = "Codex-SiliconFlow-Relay"
+
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$relayScript`""
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "Codex SiliconFlow Relay 开机自启动"
+```
+
+## 使用方法
+
+### 启动
+
+1. 运行 `relay-start.ps1`（或开机自动启动）
+2. 打开 Codex 桌面应用
+3. 正常使用
+
+### 切换模型
+
+**方法一：修改 config.toml**
+
+```toml
+model = "Qwen/Qwen3.6-35B-A3B"  # 改成你想用的模型
+```
+
+**方法二：CLI 临时指定**
+
+```powershell
+codex exec -c 'model="Qwen/Qwen3.6-35B-A3B"' "你的问题"
+codex exec -c 'model="Pro/moonshotai/Kimi-K2.6"' "你的问题"
+```
+
+**方法三：桌面应用内切换**
+
+点击 Codex 窗口顶部的模型名称（如 `deepseek-ai/DeepSeek-V4-Pro`），在下拉菜单中选择其他模型。
+
+### 可用模型列表
+
+| 系列 | 模型 ID |
+|------|---------|
+| DeepSeek | `deepseek-ai/DeepSeek-V4-Pro` ⭐ |
+| | `deepseek-ai/DeepSeek-V4-Flash` |
+| | `deepseek-ai/DeepSeek-R1` |
+| Qwen | `Qwen/Qwen3.6-35B-A3B` |
+| | `Qwen/Qwen3.5-397B-A17B` |
+| | `Qwen/Qwen3-Coder-30B-A3B-Instruct` |
+| Kimi | `Pro/moonshotai/Kimi-K2.6` |
+| | `Pro/moonshotai/Kimi-K2.5` |
+| GLM | `Pro/zai-org/GLM-5.1` |
+| | `Pro/zai-org/GLM-5` |
+
+完整列表：访问 `http://localhost:4444/v1/models`（relay 运行时）
+
+## 常见问题
+
+### Q: 报错 `407 Proxy Authentication Required`
+
+**原因**：Codex 通过 VPN/系统代理访问 localhost，但代理要求认证。
+
+**解决**：设置 NO_PROXY 环境变量：
+```powershell
+[System.Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1", "User")
+```
+然后完全退出并重启 Codex。
+
+### Q: 报错 `Missing environment variable: SILICONFLOW_RELAY_KEY`
+
+**解决**：设置环境变量：
+```powershell
+[System.Environment]::SetEnvironmentVariable("SILICONFLOW_RELAY_KEY", "dummy", "User")
+```
+
+### Q: 报错 `missing field 'slug'`
+
+这是 `/v1/models` 返回格式警告，不影响实际使用，可忽略。
+
+### Q: Relay 端口被占用
+
+```powershell
+# 查找占用进程
+Get-NetTCPConnection -LocalPort 4444 | Select-Object OwningProcess
+# 杀掉旧进程
+Stop-Process -Id <PID> -Force
+```
+
+## 技术架构
+
+```
+┌─────────────────────┐
+│  Codex 桌面应用      │
+│  (OpenAI Responses API)
+└──────────┬──────────┘
+           │ POST /v1/responses
+           ▼
+┌─────────────────────┐
+│  codex-relay        │
+│  localhost:4444     │
+│  (协议转换)          │
+└──────────┬──────────┘
+           │ POST /v1/chat/completions
+           ▼
+┌─────────────────────┐
+│  api.siliconflow.cn │
+│  (聚合 90+ 国产模型) │
+└─────────────────────┘
+```
+
+## 参考
+
+- [codex-relay GitHub](https://github.com/anthropics/codex-relay)
+- [SiliconFlow 官网](https://siliconflow.cn)
+- [OpenAI Codex 文档](https://openai.com/codex)
+
+---
+
+*测试环境：Windows 11, Codex v0.135.0-alpha.1, codex-relay v0.2.3, 2026-06-03*
